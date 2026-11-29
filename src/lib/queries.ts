@@ -11,6 +11,7 @@ import type { AdsetConfig, CampaignConfig, ReachLevel, VideoRow } from "./core/m
 import { buildSummaryAnalytics, isMetaSession, type HourlyInput, type SummaryAttribution, type SummaryOrder, type SummarySession } from "./core/summary";
 import { timed } from "./perf";
 import { convertOrders, type FxRate } from "./core/order-fx";
+import type { AdsetSpendEntry } from "./core/aligned-spend";
 
 // Consultas da interface. Toda métrica passa por core/metrics.ts (via report.ts).
 
@@ -187,7 +188,7 @@ const brDay = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
  * sincronizado (em TODAS as contas do escopo); antes disso o faturamento seria comparado com gasto que não existe.
  * Qualquer falha (tabela ausente, Meta sem dado) devolve "sem gasto por hora" em vez de derrubar o Resumo.
  */
-async function loadHourlySpend(sb: Db, ws: Workspace, f: Filters, hourly: HourlyScope): Promise<HourlyInput> {
+async function loadHourlySpend(sb: Db, ws: Workspace, f: Filters, hourly: HourlyScope, byAdset?: AdsetSpendEntry[]): Promise<HourlyInput> {
   if (f.ad) return { spendByHour: null, from: null, note: "O gasto por hora existe até o nível do conjunto de anúncios. Remova o filtro de anúncio para ver o lucro por hora." };
   if (!hourly.accounts.length) return { spendByHour: null, from: null };
   try {
@@ -210,11 +211,26 @@ async function loadHourlySpend(sb: Db, ws: Workspace, f: Filters, hourly: Hourly
     for (const row of hourly.scope(((data ?? []) as HourlySpendRow[]))) {
       const hour = Number(row.hour);
       if (hour >= 0 && hour < 24) spendByHour[hour] += Number(row.spend ?? 0);
+      if (byAdset) byAdset.push({ accountId: row.account_id, campaignId: row.campaign_id, adsetId: row.adset_id, spend: Number(row.spend ?? 0) });
     }
     return { spendByHour, from, note: from > f.from ? `Gasto por hora disponível desde ${brDay(covered)}: o gráfico considera só de ${brDay(from)} em diante.` : null };
   } catch {
     return { spendByHour: null, from: null };
   }
+}
+
+/**
+ * Gasto por conjunto no dia do workspace (soma das horas), para a tabela do Meta Ads bater com os cartões do Resumo.
+ * Mesma regra dos cartões: só vale se o gasto por hora cobre o período inteiro e não está atrasado (período com hoje).
+ * null = sem gasto por hora válido: a tabela segue o gasto diário da Meta.
+ */
+export async function loadAlignedAdsetSpend(sb: Db, ws: Workspace, f: Filters, report: { hourlyScope: HourlyScope["scope"]; hourlyAccounts: string[]; summary: { spend: number } }): Promise<AdsetSpendEntry[] | null> {
+  const entries: AdsetSpendEntry[] = [];
+  const hourly = await loadHourlySpend(sb, ws, f, { scope: report.hourlyScope, accounts: report.hourlyAccounts }, entries);
+  if (!hourly.spendByHour || hourly.from !== f.from) return null;
+  const sum = Math.round(hourly.spendByHour.reduce((a, b) => a + b, 0) * 100) / 100;
+  if (f.to >= todayIn(ws.timezone) && sum < report.summary.spend) return null;
+  return entries;
 }
 
 export async function loadSummaryAnalytics(sb: Db, ws: Workspace, f: Filters, summary: ReturnType<typeof totals>, spendReliable = true, metaPixel: { pageviews: number; checkouts: number } | null = null, hourlyScope: HourlyScope | null = null) {

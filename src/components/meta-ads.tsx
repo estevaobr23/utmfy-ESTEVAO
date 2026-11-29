@@ -11,7 +11,8 @@ import { buildAdvancedIndex, scopeFromSpend } from "@/lib/core/meta-advanced";
 import { catalogOnlyRows, currentNames, type CatalogEntry } from "@/lib/core/meta-catalog-rows";
 import { derive, emptySums } from "@/lib/core/metrics";
 import { PERIOD_PRESETS } from "@/lib/core/period-presets";
-import { listAccounts, listOfferAccounts, loadMetaAdvanced, loadReport, parseFilters } from "@/lib/queries";
+import { listAccounts, listOfferAccounts, loadAlignedAdsetSpend, loadMetaAdvanced, loadReport, parseFilters } from "@/lib/queries";
+import { alignRowsToWorkspaceDay } from "@/lib/core/aligned-spend";
 import { loadPixelDerivation } from "@/lib/services/offer-auto-link";
 import type { Workspace } from "@/lib/session";
 import type { Db } from "@/lib/supabase/types";
@@ -209,12 +210,17 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
     }
   }
 
+  // Mesmo gasto dos cartões do Resumo: dia do workspace (soma das horas), não o dia da conta Meta (Nova York).
+  // Sem isso o gasto das últimas horas do dia de lá cai "ontem" na tabela e "hoje" no cartão. Anúncios seguem o diário.
+  const alignedSpend = level === "anuncios" ? null : await loadAlignedAdsetSpend(sb, ws, f, report);
+  const alignedRows = alignedSpend ? alignRowsToWorkspaceDay(levelRows, alignedSpend) : levelRows;
+
   // Filtro "só as selecionadas": campanhas = a própria lista; conjuntos/anúncios = os das campanhas escolhidas (e dos conjuntos escolhidos).
   const campaignScope = campaigns ? new Set(campaigns) : null;
   const adsetScope = adsets ? new Set(adsets) : null;
   const tones = accountToneMap(accounts);
   // Conta escolhida nos chips: o relatório já veio só dela (p_account_id); o filtro aqui garante tabela e totais coerentes.
-  const accountRows = filterByAccount(levelRows, f.account);
+  const accountRows = filterByAccount(alignedRows, f.account);
   const scopedRows = level === "contas" ? accountRows : accountRows.filter((row) => {
     if (level === "campanhas") return !campaignScope || campaignScope.has(row.id);
     if (campaignScope && !(row.campaignId && campaignScope.has(row.campaignId))) return false;
