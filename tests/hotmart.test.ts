@@ -3,6 +3,7 @@ import { sha256Hex } from "@/lib/core/hash";
 import { HOTMART_EVENTS, hotmartDate, hotmartOfferCode, hotmartProductId, normalizeHotmartOrder, normalizeHotmartPhone, parseHotmartEnvelope, redactHotmartPayload } from "@/lib/core/hotmart/normalize";
 import { verifyHottok } from "@/lib/core/hotmart/signature";
 import { purchaseEventId } from "@/lib/core/capi";
+import ritual from "./fixtures/hotmart-ritual-7-segundos.json";
 
 const TOKEN = "hottok-teste-123";
 const T0 = 1_793_046_000_000;
@@ -175,10 +176,24 @@ describe("normalização", () => {
     expect("order" in r && r.order).toMatchObject({ offer_type: "main" });
   });
 
-  it("produto que não é principal (guia/Kit) vira complemento mesmo sem a flag de bump", () => {
+  it("produto fora da lista de principais, sem a flag de bump, é venda principal (não vira complemento)", () => {
     const e = webhook("x");
     const r = normalizeHotmartOrder(e.data, { eventName: "PURCHASE_APPROVED", mainProductIds: ["999000111"] });
-    expect("order" in r && r.order).toMatchObject({ offer_type: "orderbump" });
+    expect("order" in r && r.order).toMatchObject({ offer_type: "main", parent_order: null });
+  });
+
+  it("is_order_bump=true sem transação-pai não é bump", () => {
+    const r = norm("PURCHASE_APPROVED", { purchase: { ...(webhook("x").data.purchase as object), order_bump: { is_order_bump: true } } });
+    expect("order" in r && r.order).toMatchObject({ offer_type: "main" });
+  });
+
+  it("ritual-7-segundos: 2 compras reais diretas (oferta Básico, produto 9102968 fora da lista) são venda principal", () => {
+    // Payloads reais anonimizados (29/11/2026). Antes o produto fora de HOTMART_MAIN_PRODUCT_IDS virava "orderbump".
+    for (const key of Object.keys(ritual) as (keyof typeof ritual)[]) {
+      const ev = ritual[key];
+      const r = normalizeHotmartOrder(ev.data as Record<string, unknown>, { eventName: ev.event, eventAt: null, mainProductIds: ["8814892"] });
+      expect("order" in r && r.order).toMatchObject({ offer_type: "main", parent_order: null, status: "paid", currency: "USD", offer_external_id: "c15b60e9" });
+    }
   });
 
   it("sem comissão do produtor: usa a taxa da Hotmart se vier na mesma moeda", () => {

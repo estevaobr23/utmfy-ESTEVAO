@@ -138,11 +138,14 @@ export function normalizeHotmartOrder(
   const eventTs = opts.eventAt ?? null;
   const approved = hotmartDate(purchase.approved_date);
   const created = hotmartDate(purchase.order_date);
-  // Tipo do pedido: com a lista de produtos PRINCIPAIS, vale o produto. A Hotmart marca `is_order_bump: true` até no produto
-  // principal quando o carrinho tem bump (HP…C1), o que escondia essa venda do painel ("vendas" = só offer_type main).
-  // Produto fora da lista (guia, Kit) é complemento: soma no faturamento, mas não conta como venda no CPA.
+  // Tipo do pedido: só é bump quando a Hotmart diz que é (`order_bump.is_order_bump === true`) E informa a transação-pai
+  // (`parent_purchase_transaction`). Compra direta de qualquer oferta do produto (Completo/VIP/Básico) é venda principal.
+  // A Hotmart também marca `is_order_bump: true` no produto principal quando o carrinho tem bump (HP…C1): a lista de
+  // produtos PRINCIPAIS (HOTMART_MAIN_PRODUCT_IDS) só serve para desfazer essa marcação, nunca para criar bump
+  // (antes, produto fora da lista virava bump e escondia a venda do painel — incidente ritual-7-segundos, 29/11/2026).
   const productId = str(product.id);
-  const isBump = opts.mainProductIds?.length ? !(productId && opts.mainProductIds.includes(productId)) : bump.is_order_bump === true;
+  const parentOrder = str(bump.parent_purchase_transaction);
+  const isBump = bump.is_order_bump === true && !!parentOrder && parentOrder !== id && !(productId && opts.mainProductIds?.includes(productId));
 
   const order: NormalizedOrder = {
     provider: "hotmart",
@@ -151,7 +154,7 @@ export function normalizeHotmartOrder(
     status,
     raw_status: str(purchase.status),
     offer_type: isBump ? "orderbump" : "main",
-    parent_order: isBump ? str(bump.parent_purchase_transaction) : null,
+    parent_order: isBump ? parentOrder : null,
     product_external_id: str(product.id),
     product_short_id: null,
     product_name: str(product.name),

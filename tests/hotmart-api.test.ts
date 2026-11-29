@@ -21,12 +21,12 @@ describe("Hotmart API de vendas → pedido", () => {
     if (!("order" in r)) throw new Error(r.error);
     expect(r.order).toMatchObject({ currency: "USD", gross_amount: 9.03, fees: 0.99, net_amount: 8.04, offer_type: "main", callback: "s0bpnulibzij9fw327dq9", offer_external_id: "l7x4p2n4" });
   });
-  it("compra em USD e produto fora da lista principal vira complemento", () => {
+  it("compra em USD de produto fora da lista principal, sem flag de bump na Hotmart, é venda principal", () => {
     const sale = { ...mxn, product: { id: 8844938, name: "50 Fallas de Secadoras" }, purchase: { ...mxn.purchase, transaction: "HP1640203396", price: { currency_code: "USD", value: 5 }, hotmart_fee: { total: 0.6 } } };
     const { data, event } = hotmartApiSaleToData(sale, { transaction: "HP1640203396", commissions: [{ source: "PRODUCER", commission: { currency_code: "USD", value: 4.4 } }] });
     const r = normalizeHotmartOrder(data, { eventName: event, mainProductIds: ["8814892"] });
     if (!("order" in r)) throw new Error(r.error);
-    expect(r.order).toMatchObject({ currency: "USD", gross_amount: 5, fees: 0.6, net_amount: 4.4, offer_type: "orderbump" });
+    expect(r.order).toMatchObject({ currency: "USD", gross_amount: 5, fees: 0.6, net_amount: 4.4, offer_type: "main" });
   });
   it("sem comissão não inventa valor em dólar; status da API vira o evento do webhook", () => {
     const { data, event } = hotmartApiSaleToData({ ...mxn, purchase: { ...mxn.purchase, status: "REFUNDED" } }, null);

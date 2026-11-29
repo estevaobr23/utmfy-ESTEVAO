@@ -1,0 +1,131 @@
+{
+  "compra_usd": {
+    "data": {
+      "buyer": {
+        "ucode": "anon-1",
+        "country": "SV"
+      },
+      "product": {
+        "id": 9102968,
+        "name": "Guía Práctica Digital - Acceso Completo",
+        "is_physical_product": false
+      },
+      "purchase": {
+        "offer": {
+          "code": "c15b60e9",
+          "name": "Plan Básico"
+        },
+        "price": {
+          "value": 9,
+          "currency_value": "USD"
+        },
+        "origin": {
+          "sck": "sf3ouhsp87qeu87nlmrbk"
+        },
+        "status": "APPROVED",
+        "payment": {
+          "type": "CREDIT_CARD",
+          "installments_number": 1
+        },
+        "is_funnel": false,
+        "full_price": {
+          "value": 9,
+          "currency_value": "USD"
+        },
+        "order_bump": {
+          "is_order_bump": false
+        },
+        "order_date": 1795954787000,
+        "transaction": "HP4081479716",
+        "approved_date": 1795954789000,
+        "business_model": "A",
+        "original_offer_price": {
+          "value": 9,
+          "currency_value": "USD"
+        }
+      },
+      "commissions": [
+        {
+          "value": 0.99,
+          "source": "MARKETPLACE",
+          "currency_value": "USD"
+        },
+        {
+          "value": 8.01,
+          "source": "PRODUCER",
+          "currency_value": "USD"
+        }
+      ]
+    },
+    "event": "PURCHASE_APPROVED",
+    "version": "2.0.0",
+    "creation_date": 1795954801615
+  },
+  "compra_pen": {
+    "data": {
+      "buyer": {
+        "ucode": "anon-2",
+        "country": "PE"
+      },
+      "product": {
+        "id": 9102968,
+        "name": "Guía Práctica Digital - Acceso Completo",
+        "is_physical_product": false
+      },
+      "purchase": {
+        "offer": {
+          "code": "c15b60e9",
+          "name": "Plan Básico"
+        },
+        "price": {
+          "value": 34,
+          "currency_value": "PEN"
+        },
+        "origin": {
+          "sck": "stzt0g39o97whjj7a76cc"
+        },
+        "status": "APPROVED",
+        "payment": {
+          "type": "YAPE",
+          "installments_number": 1
+        },
+        "is_funnel": false,
+        "full_price": {
+          "value": 34,
+          "currency_value": "PEN"
+        },
+        "order_bump": {
+          "is_order_bump": false
+        },
+        "order_date": 1795959028000,
+        "transaction": "HP3404214383",
+        "approved_date": 1795959229000,
+        "business_model": "A",
+        "original_offer_price": {
+          "value": 9.79,
+          "currency_value": "USD"
+        }
+      },
+      "commissions": [
+        {
+          "value": 1.02,
+          "source": "MARKETPLACE",
+          "currency_value": "USD"
+        },
+        {
+          "value": 8.26,
+          "source": "PRODUCER",
+          "currency_value": "USD",
+          "currency_conversion": {
+            "conversion_rate": 5.559104,
+            "converted_value": 45.92,
+            "converted_to_currency": "BRL"
+          }
+        }
+      ]
+    },
+    "event": "PURCHASE_APPROVED",
+    "version": "2.0.0",
+    "creation_date": 1795959239391
+  }
+}
