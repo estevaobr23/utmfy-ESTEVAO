@@ -88,7 +88,7 @@ export function normalizeAccountId(id: string): string {
 // Gasto por hora (breakdown hourly_stats_aggregated_by_advertiser_time_zone, nível conjunto)
 // ---------------------------------------------------------------------------
 export const HOURLY_BREAKDOWN = "hourly_stats_aggregated_by_advertiser_time_zone";
-export const HOURLY_FIELDS = ["account_id", "account_currency", "campaign_id", "campaign_name", "adset_id", "impressions", "clicks", "spend", "date_start"];
+export const HOURLY_FIELDS = ["account_id", "account_currency", "campaign_id", "campaign_name", "adset_id", "impressions", "clicks", "inline_link_clicks", "spend", "actions", "date_start"];
 
 export type RawHourlyInsight = {
   account_id?: string;
@@ -98,7 +98,9 @@ export type RawHourlyInsight = {
   adset_id?: string;
   impressions?: string | number;
   clicks?: string | number;
+  inline_link_clicks?: string | number;
   spend?: string | number;
+  actions?: MetaAction[];
   date_start?: string;
   /** Faixa da hora no fuso da CONTA de anúncio, ex.: "13:00:00 - 13:59:59". */
   hourly_stats_aggregated_by_advertiser_time_zone?: string;
@@ -114,6 +116,10 @@ export type HourlyInsightRow = {
   adset_id: string;
   impressions: number;
   clicks: number;
+  /** Cliques no link, visualizações da página de destino e inícios de checkout da hora (mesma fonte do diário). */
+  link_clicks: number;
+  landing_page_views: number;
+  initiate_checkouts: number;
   spend: number;
   currency: string | null;
 };
@@ -133,6 +139,9 @@ export function normalizeHourlyInsight(r: RawHourlyInsight, accountTz: string | 
     adset_id: String(r.adset_id),
     impressions: num(r.impressions) ?? 0,
     clicks: num(r.clicks) ?? 0,
+    link_clicks: num(r.inline_link_clicks) ?? 0,
+    landing_page_views: pickAction(r.actions, ["landing_page_view"]) ?? 0,
+    initiate_checkouts: pickAction(r.actions, INITIATE_CHECKOUT_TYPES) ?? 0,
     spend: Math.round((num(r.spend) ?? 0) * 100) / 100,
     currency: r.account_currency ?? null,
   };

@@ -5,7 +5,7 @@ import type { OfferMetaBinding } from "./core/offer-spend-scope";
 import { totals, type OrderRow, type SpendRow } from "./core/report";
 import { spendStatus } from "./core/spend-status";
 import { timed } from "./perf";
-import type { Filters } from "./queries";
+import { loadWorkspaceDayDelivery, type Filters } from "./queries";
 import { loadPixelDerivation } from "./services/offer-auto-link";
 import type { Workspace } from "./session";
 import type { Db } from "./supabase/types";
@@ -63,7 +63,9 @@ export async function loadOfferCards(sb: Db, ws: Workspace, f: Filters, offers: 
     });
     const pixelBindings = pixelScope?.bindings ?? [];
     const ctx: OfferScopeContext = { links, manualBindings, pixelBindings, bindingsUsable: !bindingResult.error || pixelBindings.length > 0 };
-    const rawSpend = (spend.data ?? []) as SpendRow[];
+    const dailySpendRows = (spend.data ?? []) as SpendRow[];
+    // Gasto no dia do workspace (soma das horas), igual ao Resumo e ao Meta Ads; sem horas cobrindo o período, segue o diário.
+    const rawSpend = (await loadWorkspaceDayDelivery(sb, ws, f, dailySpendRows, (rows) => rows, links.map((l) => l.accountId)))?.rows ?? dailySpendRows;
     const excludedRows = (excluded.data ?? []) as { account_id: string; currency: string; spend: number }[];
     const withPixel = new Set((pixelLinks.data ?? []).map((r) => r.offer_id as string));
     const windows = (jobs.data ?? [])

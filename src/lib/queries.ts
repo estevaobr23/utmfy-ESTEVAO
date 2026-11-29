@@ -12,6 +12,7 @@ import { buildSummaryAnalytics, isMetaSession, type HourlyInput, type SummaryAtt
 import { timed } from "./perf";
 import { convertOrders, type FxRate } from "./core/order-fx";
 import type { AdsetSpendEntry } from "./core/aligned-spend";
+import { alignDeliveryToWorkspaceDay, hourlyUsdSpend, type HourlyAdsetRow } from "./core/aligned-delivery";
 
 // Consultas da interface. Toda métrica passa por core/metrics.ts (via report.ts).
 
@@ -127,7 +128,19 @@ export async function loadReport(sb: Db, ws: Workspace, f: Filters, options: { i
       ? scopeOfferSpendRowsByBindings(rawSpendRows, f.offer, links.map((link) => link.accountId), bindings, exclusiveAccounts)
       : scopeOfferSpendRows(rawSpendRows, links, exclusiveAccounts)
     : { rows: rawSpendRows, pendingAccounts: [] as string[], confirmedAccounts: [] as string[] };
-  const spendRows = scoped.rows;
+  /** Mesmo escopo de oferta do gasto diário, aplicado a linhas por hora (conjunto + hora). */
+  const hourlyScope = <T extends ScopeKeys>(rows: T[]): T[] => {
+    if (!f.offer) {
+      const allowed = new Set(rawSpendRows.map((row) => row.account_id));
+      return rows.filter((row) => allowed.has(row.account_id));
+    }
+    return (bindingsUsable
+      ? scopeOfferSpendRowsByBindings(rows, f.offer, links.map((link) => link.accountId), bindings, exclusiveAccounts)
+      : scopeOfferSpendRows(rows, links, exclusiveAccounts)).rows;
+  };
+  // Gasto + entrega (impressões, cliques, LPV, IC) no dia do WORKSPACE (soma das horas), não no dia da conta (EUA).
+  const dayAligned = await loadWorkspaceDayDelivery(sb, ws, f, scoped.rows, f.offer ? hourlyScope : (rows) => rows, f.offer ? links.map((link) => link.accountId) : []);
+  const spendRows = dayAligned ? dayAligned.rows : scoped.rows;
   const orderRows = (orders.data ?? []) as OrderRow[];
   const pre = totals(spendRows, orderRows);
   const safeAccounts = new Set(scoped.confirmedAccounts);
@@ -143,7 +156,7 @@ export async function loadReport(sb: Db, ws: Workspace, f: Filters, options: { i
   // Só as mesmas linhas (conta/campanha/conjunto/anúncio) que entraram no gasto em reais, e só contas em USD.
   const spendKey = (r: { account_id: string; campaign_id: string; adset_id: string; ad_id: string }) => `${r.account_id}|${r.campaign_id}|${r.adset_id}|${r.ad_id}`;
   const scopedKeys = new Set(spendRows.map(spendKey));
-  const spendUsd: number | null = spendNative.error
+  const spendUsd: number | null = dayAligned ? dayAligned.spendUsd : spendNative.error
     ? null
     : Math.round(((spendNative.data ?? []) as (SpendRow & { currency: string })[])
         .filter((r) => r.currency === "USD" && scopedKeys.has(spendKey(r)))
@@ -154,18 +167,11 @@ export async function loadReport(sb: Db, ws: Workspace, f: Filters, options: { i
     tree: options.includeTree === false ? [] : buildTree(spendRows, orderRows),
     spendRows,
     orderRows,
-    /** Mesmo escopo de oferta do gasto diário, aplicado a linhas por hora (conjunto + hora). */
-    hourlyScope: <T extends ScopeKeys>(rows: T[]): T[] => {
-      if (!f.offer) {
-        const allowed = new Set(rawSpendRows.map((row) => row.account_id));
-        return rows.filter((row) => allowed.has(row.account_id));
-      }
-      return (bindingsUsable
-        ? scopeOfferSpendRowsByBindings(rows, f.offer, links.map((link) => link.accountId), bindings, exclusiveAccounts)
-        : scopeOfferSpendRows(rows, links, exclusiveAccounts)).rows;
-    },
+    hourlyScope,
     /** Contas que entraram no gasto diário deste escopo. */
     hourlyAccounts: [...new Set(spendRows.map((row) => row.account_id))],
+    /** true = gasto e entrega (impressões, cliques, LPV, IC) já estão no dia do workspace (soma das horas). */
+    dayAligned: !!dayAligned,
     /** Visualizações de página e ICs do pixel da Meta no escopo; null = sem coleta (funil usa o tracker). */
     pixelFunnel: pixelFunnelOf(spendRows),
     excludedSpend,
@@ -176,6 +182,59 @@ export async function loadReport(sb: Db, ws: Workspace, f: Filters, options: { i
     },
   };
   });
+}
+
+/**
+ * Gasto e entrega da Meta no dia do WORKSPACE. A Meta entrega o diário por dia da CONTA (EUA, 2–5 h atrás de São Paulo):
+ * "hoje" em São Paulo mostrava só o pedaço datado de hoje lá. As horas (já convertidas para o fuso do workspace) trazem
+ * impressões, cliques, cliques no link, LPV, IC e gasto; os totais por conjunto vêm delas e os anúncios recebem a parte
+ * proporcional ao diário (ver core/aligned-delivery). Mesma regra de cobertura/atraso do gasto por hora dos cartões:
+ * só vale se as horas cobrem o período inteiro (com entrega preenchida) e, em período com hoje, não estão atrasadas.
+ * null = segue o diário (inclusive com filtro de anúncio, que não existe por hora). Qualquer falha também devolve null.
+ */
+export async function loadWorkspaceDayDelivery(sb: Db, ws: Workspace, f: Filters, dailyRows: SpendRow[], scope: HourlyScope["scope"], linkedAccounts: string[]): Promise<{ rows: SpendRow[]; spendUsd: number } | null> {
+  if (f.ad) return null;
+  try {
+    const { data, error } = await sb.rpc("report_hourly_rows", {
+      p_workspace: ws.id, p_from: f.from, p_to: f.to, p_currency: ws.currency,
+      p_account_id: f.account, p_campaign_id: f.campaign, p_adset_id: f.adset,
+    });
+    if (error) return null;
+    const hourly = scope((data ?? []) as (HourlyAdsetRow & ScopeKeys)[]);
+    const accounts = [...new Set([...dailyRows.map((r) => r.account_id), ...hourly.map((r) => r.account_id), ...linkedAccounts])];
+    if (!accounts.length) return null;
+    // Cobertura: cada conta precisa ter horas COM entrega preenchida desde o início do período (o 1º dia pode vir incompleto: +1).
+    const firsts = await Promise.all(accounts.map(async (accountId) => {
+      const { data: first, error: e } = await sb.from("meta_insights_hourly").select("date").eq("workspace_id", ws.id).eq("account_id", accountId).not("link_clicks", "is", null).order("date", { ascending: true }).limit(1);
+      if (e) throw new Error(e.message);
+      return (first?.[0]?.date as string | undefined) ?? null;
+    }));
+    // Conta sem gasto no diário nem horas no período é ignorada; as demais precisam ter entrega por hora desde o início do período.
+    let covered = "0000-00-00";
+    for (const [i, accountId] of accounts.entries()) {
+      const needed = dailyRows.some((r) => r.account_id === accountId && Number(r.spend ?? 0) > 0) || hourly.some((r) => r.account_id === accountId);
+      if (!needed) continue;
+      if (!firsts[i]) return null;
+      if (firsts[i]! > covered) covered = firsts[i]!;
+    }
+    if (covered !== "0000-00-00" && addDays(covered, 1) > f.from) return null;
+    const hourlySum = Math.round(hourly.reduce((a, r) => a + Number(r.spend ?? 0), 0) * 100) / 100;
+    const dailySum = dailyRows.reduce((a, r) => a + Number(r.spend ?? 0), 0);
+    // A Meta atrasa o detalhamento por hora: em período com HOJE, horas abaixo do diário = atrasadas, vale o diário.
+    if (f.to >= todayIn(ws.timezone) && hourlySum + 0.005 < dailySum) return null;
+    // Dias vizinhos (dia da conta ≠ dia do workspace nas pontas): dão os pesos por anúncio e a identidade de conjuntos sem linha no período.
+    let templates: SpendRow[] = [];
+    if (hourly.length) {
+      const { data: near } = await sb.rpc("report_spend_rows", {
+        p_workspace: ws.id, p_offer_ids: null, p_from: addDays(f.from, -1), p_to: addDays(f.to, 1), p_currency: ws.currency,
+        p_account_id: f.account, p_campaign_id: f.campaign, p_adset_id: f.adset, p_ad_id: null,
+      });
+      templates = (near ?? []) as SpendRow[];
+    }
+    return { rows: alignDeliveryToWorkspaceDay(dailyRows, hourly, templates), spendUsd: hourlyUsdSpend(hourly) };
+  } catch {
+    return null;
+  }
 }
 
 type HourlySpendRow = ScopeKeys & { hour: number | string; spend: number | string | null };
@@ -299,7 +358,7 @@ export async function loadSummaryAnalytics(sb: Db, ws: Workspace, f: Filters, su
     : null;
   // A Meta atrasa o detalhamento por hora (às vezes horas depois do gasto diário). Em período que inclui HOJE, se a soma
   // das horas ficou abaixo do gasto diário, o por-hora está atrasado: vale o diário (antes os cartões mostravam R$ 0).
-  const hourlyLagging = hourlySum != null && f.to >= todayIn(ws.timezone) && hourlySum < summary.spend;
+  const hourlyLagging = hourlySum != null && f.to >= todayIn(ws.timezone) && hourlySum + 0.005 < summary.spend;
   const alignedSpend = hourlyLagging ? null : hourlySum;
   return { ...buildSummaryAnalytics({
     paidOrders: scopedPaid,

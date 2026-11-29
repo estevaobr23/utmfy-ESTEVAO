@@ -28,3 +28,16 @@ describe("estimateHourlyFill", () => {
     expect(rows[0]).toMatchObject({ hour: 5, spend: 4, clicks: 8, impressions: 101 });
   });
 });
+
+describe("estimateHourlyFill: entrega (link, LPV, IC)", () => {
+  it("espalha cliques no link, LPV e IC do diário pelas horas e não conta de novo o que já está nas horas", () => {
+    const hours = [{ date: "2026-11-29", hour: 5 }, { date: "2026-11-29", hour: 6 }];
+    const daily = [{ adset_id: "S", campaign_id: "C", campaign_name: null, spend: 1, clicks: 6, impressions: 40, currency: "USD", link_clicks: 5, landing_page_views: 4, initiate_checkouts: 1 }];
+    const first = estimateHourlyFill("A", hours, daily, [], new Map());
+    expect(first.reduce((a, r) => a + r.link_clicks, 0)).toBe(5);
+    expect(first.reduce((a, r) => a + r.landing_page_views, 0)).toBe(4);
+    expect(first.reduce((a, r) => a + r.initiate_checkouts, 0)).toBe(1);
+    const again = estimateHourlyFill("A", hours, daily, first.map((r) => ({ ...r })), new Map([["S", 1]]));
+    expect(again).toEqual([]);
+  });
+});

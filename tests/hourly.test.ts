@@ -66,3 +66,17 @@ describe("localHourToUtc / localDateHour", () => {
     expect(localDateHour(d, "America/Sao_Paulo")).toEqual({ date: "2026-10-20", hour: 9 });
   });
 });
+
+describe("entrega por hora (cliques no link, LPV, IC)", () => {
+  it("lê inline_link_clicks e as ações landing_page_view / initiate_checkout", () => {
+    const row = normalizeHourlyInsight({
+      account_id: "act_1", campaign_id: "C", adset_id: "S", date_start: "2026-11-28", impressions: "73", clicks: "6", inline_link_clicks: "6", spend: "0.58",
+      actions: [{ action_type: "link_click", value: "6" }, { action_type: "landing_page_view", value: "8" }, { action_type: "initiate_checkout", value: "2" }],
+      hourly_stats_aggregated_by_advertiser_time_zone: "21:00:00 - 21:59:59",
+    }, "America/Los_Angeles", "America/Sao_Paulo");
+    expect(row).toMatchObject({ date: "2026-11-29", hour: 2, impressions: 73, clicks: 6, link_clicks: 6, landing_page_views: 8, initiate_checkouts: 2 });
+  });
+  it("sem ações, entrega zerada", () => {
+    expect(normalizeHourlyInsight({ account_id: "1", campaign_id: "C", adset_id: "S", date_start: "2026-11-28", hourly_stats_aggregated_by_advertiser_time_zone: "01:00:00 - 01:59:59" }, null, "America/Sao_Paulo")).toMatchObject({ link_clicks: 0, landing_page_views: 0, initiate_checkouts: 0 });
+  });
+});

@@ -5,9 +5,12 @@
 // Função pura (testável).
 
 export type HourKey = { date: string; hour: number };
-export type DailyAdset = { adset_id: string; campaign_id: string; campaign_name: string | null; spend: number; clicks: number; impressions: number; currency: string | null };
-export type HourRow = HourKey & { adset_id: string; spend: number; clicks: number; impressions: number; imported_at?: string | null };
-export type EstimatedRow = HourKey & { account_id: string; adset_id: string; campaign_id: string; campaign_name: string | null; spend: number; clicks: number; impressions: number; currency: string | null };
+/** Entrega que também é estimada por hora (além do gasto): cliques no link, visualizações da página e inícios de checkout. */
+type Delivery = { link_clicks: number; landing_page_views: number; initiate_checkouts: number };
+const DELIVERY = ["link_clicks", "landing_page_views", "initiate_checkouts"] as const;
+export type DailyAdset = { adset_id: string; campaign_id: string; campaign_name: string | null; spend: number; clicks: number; impressions: number; currency: string | null } & Partial<Delivery>;
+export type HourRow = HourKey & { adset_id: string; spend: number; clicks: number; impressions: number; imported_at?: string | null } & Partial<Record<keyof Delivery, number | null>>;
+export type EstimatedRow = HourKey & { account_id: string; adset_id: string; campaign_id: string; campaign_name: string | null; spend: number; clicks: number; impressions: number; currency: string | null } & Delivery;
 
 const key = (k: HourKey) => `${k.date}|${k.hour}`;
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -38,12 +41,15 @@ export function estimateHourlyFill(accountId: string, hours: HourKey[], daily: D
     const dSpend = round2(d.spend - sum("spend"));
     const dClicks = Math.max(0, Math.round(d.clicks - sum("clicks")));
     const dImpr = Math.max(0, Math.round(d.impressions - sum("impressions")));
-    if (dSpend < 0.01 && !dClicks && !dImpr) continue;
+    const dExtra = DELIVERY.some((f) => Math.round(Number(d[f] ?? 0) - mine.reduce((a, r) => a + Number(r[f] ?? 0), 0)) > 0);
+    if (dSpend < 0.01 && !dClicks && !dImpr && !dExtra) continue;
     const from = Math.min(hours.length - 1, (lastFill.get(d.adset_id) ?? -1) + 1);
     const span = hours.slice(from);
     const s = split(Math.max(0, dSpend), span.length, true);
     const c = split(dClicks, span.length, false);
     const im = split(dImpr, span.length, false);
+    const sumDelivery = (f: keyof Delivery) => mine.reduce((a, r) => a + Number(r[f] ?? 0), 0);
+    const extra = Object.fromEntries(DELIVERY.map((f) => [f, split(Math.max(0, Math.round(Number(d[f] ?? 0) - sumDelivery(f))), span.length, false)])) as Record<keyof Delivery, number[]>;
     span.forEach((h, i) => {
       const prev = mine.find((r) => r.date === h.date && r.hour === h.hour);
       out.push({
@@ -51,6 +57,9 @@ export function estimateHourlyFill(accountId: string, hours: HourKey[], daily: D
         spend: round2(Number(prev?.spend ?? 0) + s[i]),
         clicks: Number(prev?.clicks ?? 0) + c[i],
         impressions: Number(prev?.impressions ?? 0) + im[i],
+        link_clicks: Number(prev?.link_clicks ?? 0) + extra.link_clicks[i],
+        landing_page_views: Number(prev?.landing_page_views ?? 0) + extra.landing_page_views[i],
+        initiate_checkouts: Number(prev?.initiate_checkouts ?? 0) + extra.initiate_checkouts[i],
       });
     });
   }

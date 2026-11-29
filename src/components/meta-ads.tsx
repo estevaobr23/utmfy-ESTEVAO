@@ -7,7 +7,7 @@ import { timeAgo } from "@/lib/core/dates";
 import { aggregateLevel, LEVELS, type Level, type LevelRow } from "@/lib/core/meta-levels";
 import { META_METRICS, latestBudgetChanges, type MetaColumnId, type MetaTableRow } from "@/lib/core/meta-metrics";
 import type { ReportNode } from "@/lib/core/report";
-import { buildAdvancedIndex, scopeFromSpend } from "@/lib/core/meta-advanced";
+import { buildAdvancedIndex, scopeFromSpend, type ReachLevel } from "@/lib/core/meta-advanced";
 import { catalogOnlyRows, currentNames, type CatalogEntry } from "@/lib/core/meta-catalog-rows";
 import { derive, emptySums } from "@/lib/core/metrics";
 import { PERIOD_PRESETS } from "@/lib/core/period-presets";
@@ -84,6 +84,14 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
   const budgetChanges = latestBudgetChanges((budgetLogs.data ?? []) as { created_at: string; context: Record<string, unknown> | null }[]);
   const changeOf = (lvl: MetaTableRow["level"], id: string) => (lvl === "campaign" || lvl === "adset" ? budgetChanges.get(id) ?? null : null);
   const advanced = buildAdvancedIndex(advancedData, scopeFromSpend(report.spendRows), { offerScoped: !!offerId, fx: advancedData.fx });
+  // Alcance/frequência e vídeo vêm por dia da CONTA (não existem por hora): com a entrega alinhada ao dia do workspace, em um dia só
+  // o alcance não bate com as impressões (vira N/D) e linha sem impressão no dia do workspace não mostra vídeo de outro dia.
+  const singleDay = report.dayAligned && f.from === f.to;
+  const extrasOf = (lvl: ReachLevel, id: string, impressions: number) => {
+    const e = advanced.extras(lvl, id);
+    if (!report.dayAligned) return e;
+    return { ...e, ...(singleDay ? { reach: null, frequency: null } : {}), ...(impressions > 0 ? {} : { video: null }) };
+  };
   if (adsResult.error) throw new Error(`meta_ads: ${adsResult.error.message}`);
   const catalog = (adsResult.data ?? []) as CatalogRow[];
   const accountName = new Map(accounts.map((account) => [account.account_id, account.account_name ?? `act_${account.account_id}`]));
@@ -147,7 +155,7 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
       adsetId: currentAdset,
       status: statusOf(nodeLevel, node.id, catalog),
       lastSync: acc ? syncOf.get(acc) ?? null : null,
-      ...advanced.extras(nodeLevel, node.id),
+      ...extrasOf(nodeLevel, node.id, node.metrics.impressions),
       budgetChange: changeOf(nodeLevel, node.id),
       metrics: node.metrics,
       drillUrl,
@@ -173,7 +181,7 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
           adsetId: row.adsetId,
           status: statusOf(mappedLevel, row.id, catalog),
           lastSync: accountId ? syncOf.get(accountId) ?? null : null,
-          ...advanced.extras(mappedLevel, row.id),
+          ...extrasOf(mappedLevel, row.id, row.metrics.impressions),
           budgetChange: changeOf(mappedLevel, row.id),
           metrics: row.metrics,
           drillUrl: drill(row),
@@ -200,7 +208,7 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
         adsetId: row.adsetId,
         status: row.status,
         lastSync: syncOf.get(row.accountId) ?? null,
-        ...advanced.extras(mappedLevel, row.id),
+        ...extrasOf(mappedLevel, row.id, 0),
         budgetChange: changeOf(mappedLevel, row.id),
         metrics: derive(emptySums()),
         drillUrl: level === "campanhas" ? link({ nivel: "conjuntos", campaign: row.id, adset: null, page: null }) : level === "conjuntos" ? link({ nivel: "anuncios", campaign: row.campaignId, adset: row.id, page: null }) : null,
@@ -212,7 +220,9 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
 
   // Mesmo gasto dos cartões do Resumo: dia do workspace (soma das horas), não o dia da conta Meta (Nova York).
   // Sem isso o gasto das últimas horas do dia de lá cai "ontem" na tabela e "hoje" no cartão. Anúncios seguem o diário.
-  const alignedSpend = level === "anuncios" ? null : await loadAlignedAdsetSpend(sb, ws, f, report);
+  // Quando as horas cobrem o período (report.dayAligned), o relatório já traz gasto E entrega no dia do workspace em todos os níveis
+  // (anúncio = proporcional ao diário do conjunto); este ajuste só de gasto fica para períodos sem entrega por hora.
+  const alignedSpend = level === "anuncios" || report.dayAligned ? null : await loadAlignedAdsetSpend(sb, ws, f, report);
   const alignedRows = alignedSpend ? alignRowsToWorkspaceDay(levelRows, alignedSpend) : levelRows;
 
   // Filtro "só as selecionadas": campanhas = a própria lista; conjuntos/anúncios = os das campanhas escolhidas (e dos conjuntos escolhidos).
@@ -310,7 +320,7 @@ export async function MetaAdsView({ sb, ws, sp, offerId, path, canWrite }: {
         currency={ws.currency}
         path={path}
         spendReliable={report.spendStatus.reliable}
-        totalReach={campaigns || adsets ? { reach: null, frequency: null } : advanced.totalReach({ campaign, adset, accountIds: [...new Set(accountRows.map((row) => row.accountId).filter((id): id is string => !!id))] })}
+        totalReach={campaigns || adsets || singleDay ? { reach: null, frequency: null } : advanced.totalReach({ campaign, adset, accountIds: [...new Set(accountRows.map((row) => row.accountId).filter((id): id is string => !!id))] })}
         initial={{ query: name, status: one(sp.meta_status), sort, direction, page, pageSize }}
         canWrite={canWrite}
         accountTones={tones}

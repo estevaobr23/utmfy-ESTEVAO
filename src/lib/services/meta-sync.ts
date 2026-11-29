@@ -211,7 +211,7 @@ async function syncHourly(db: Db, workspaceId: string, client: MetaClient, acc: 
         const key = `${row.account_id}|${row.adset_id}|${row.date}|${row.hour}`;
         const prev = merged.get(key);
         // Dois horários da conta podem cair na mesma hora do workspace (virada de horário de verão): soma.
-        merged.set(key, prev ? { ...prev, spend: Math.round((prev.spend + row.spend) * 100) / 100, clicks: prev.clicks + row.clicks, impressions: prev.impressions + row.impressions } : row);
+        merged.set(key, prev ? { ...prev, spend: Math.round((prev.spend + row.spend) * 100) / 100, clicks: prev.clicks + row.clicks, impressions: prev.impressions + row.impressions, link_clicks: prev.link_clicks + row.link_clicks, landing_page_views: prev.landing_page_views + row.landing_page_views, initiate_checkouts: prev.initiate_checkouts + row.initiate_checkouts } : row);
       }
       const rows = [...merged.values()].map((r) => ({ ...r, workspace_id: workspaceId, imported_at: new Date().toISOString() }));
       // Dia que a Meta já entregou por hora: apaga a estimativa (ou horas antigas) desse dia da conta antes de gravar o real.
@@ -258,22 +258,24 @@ async function estimateTodayHourly(db: Db, workspaceId: string, acc: AccountRow,
     const day = todayIn(tz);
     const hours = accountDayHours(day, tz, workspaceTz, true);
     if (!hours.length) return;
-    const { data: dailyRaw, error } = await db.from("meta_insights_daily").select("campaign_id,campaign_name,adset_id,spend,clicks,impressions,currency")
+    const { data: dailyRaw, error } = await db.from("meta_insights_daily").select("campaign_id,campaign_name,adset_id,spend,clicks,impressions,link_clicks,landing_page_views,initiate_checkouts,currency")
       .eq("workspace_id", workspaceId).eq("account_id", acc.account_id).eq("date", day).limit(5000);
     if (error) throw new Error(error.message);
-    const byAdset = new Map<string, { adset_id: string; campaign_id: string; campaign_name: string | null; spend: number; clicks: number; impressions: number; currency: string | null }>();
-    for (const r of (dailyRaw ?? []) as { campaign_id: string; campaign_name: string | null; adset_id: string; spend: number | string | null; clicks: number | string | null; impressions: number | string | null; currency: string | null }[]) {
-      const prev = byAdset.get(r.adset_id) ?? { adset_id: r.adset_id, campaign_id: r.campaign_id, campaign_name: r.campaign_name, spend: 0, clicks: 0, impressions: 0, currency: r.currency };
+    type DailyEntry = { adset_id: string; campaign_id: string; campaign_name: string | null; spend: number; clicks: number; impressions: number; link_clicks: number; landing_page_views: number; initiate_checkouts: number; currency: string | null };
+    const byAdset = new Map<string, DailyEntry>();
+    for (const r of (dailyRaw ?? []) as { campaign_id: string; campaign_name: string | null; adset_id: string; spend: number | string | null; clicks: number | string | null; impressions: number | string | null; link_clicks: number | string | null; landing_page_views: number | string | null; initiate_checkouts: number | string | null; currency: string | null }[]) {
+      const prev = byAdset.get(r.adset_id) ?? { adset_id: r.adset_id, campaign_id: r.campaign_id, campaign_name: r.campaign_name, spend: 0, clicks: 0, impressions: 0, link_clicks: 0, landing_page_views: 0, initiate_checkouts: 0, currency: r.currency };
       prev.spend += Number(r.spend ?? 0); prev.clicks += Number(r.clicks ?? 0); prev.impressions += Number(r.impressions ?? 0);
+      prev.link_clicks += Number(r.link_clicks ?? 0); prev.landing_page_views += Number(r.landing_page_views ?? 0); prev.initiate_checkouts += Number(r.initiate_checkouts ?? 0);
       byAdset.set(r.adset_id, prev);
     }
     if (!byAdset.size) return;
     const dates = [...new Set(hours.map((h) => h.date))];
-    const { data: existingRaw, error: e2 } = await db.from("meta_insights_hourly").select("date,hour,adset_id,spend,clicks,impressions")
+    const { data: existingRaw, error: e2 } = await db.from("meta_insights_hourly").select("date,hour,adset_id,spend,clicks,impressions,link_clicks,landing_page_views,initiate_checkouts")
       .eq("workspace_id", workspaceId).eq("account_id", acc.account_id).in("date", dates).limit(10000);
     if (e2) throw new Error(e2.message);
     const pos = new Map(hours.map((h, i) => [`${h.date}|${h.hour}`, i]));
-    const existing = ((existingRaw ?? []) as { date: string; hour: number; adset_id: string; spend: number; clicks: number; impressions: number }[]).filter((r) => pos.has(`${r.date}|${r.hour}`));
+    const existing = ((existingRaw ?? []) as { date: string; hour: number; adset_id: string; spend: number; clicks: number; impressions: number; link_clicks: number | null; landing_page_views: number | null; initiate_checkouts: number | null }[]).filter((r) => pos.has(`${r.date}|${r.hour}`));
     const lastFill = new Map<string, number>();
     for (const r of existing) lastFill.set(r.adset_id, Math.max(lastFill.get(r.adset_id) ?? -1, pos.get(`${r.date}|${r.hour}`)!));
     const rows = estimateHourlyFill(acc.account_id, hours, [...byAdset.values()], existing, lastFill)
