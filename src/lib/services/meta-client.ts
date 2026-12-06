@@ -40,10 +40,13 @@ function parseThrottle(h: Headers): Throttle {
 
 export class MetaClient {
   lastThrottle: Throttle = { appPct: null, accPct: null, bucPct: null };
+  // Token de OUTRO app (ex.: System User do gerenciador-api) recusa o appsecret_proof do META_APP_SECRET:
+  // na 1ª recusa, a instância passa a mandar sem a prova.
+  private noProof = false;
   constructor(private token: string, private version = env.metaGraphVersion) {}
 
   private proof() {
-    return env.metaAppSecret ? createHmac("sha256", env.metaAppSecret).update(this.token).digest("hex") : null;
+    return env.metaAppSecret && !this.noProof ? createHmac("sha256", env.metaAppSecret).update(this.token).digest("hex") : null;
   }
 
   private async request<T>(method: "GET" | "POST", path: string, params: Record<string, string | number | undefined> = {}): Promise<T> {
@@ -81,6 +84,13 @@ export class MetaClient {
       const json = await res.json().catch(() => ({}));
       if (res.ok) return json as T;
       const err = classifyMetaError(res.status, json);
+      if (!this.noProof && /appsecret_proof/i.test(err.message ?? "")) {
+        this.noProof = true;
+        url.searchParams.delete("appsecret_proof");
+        body.delete("appsecret_proof");
+        attempt--;
+        continue;
+      }
       // Limite de consultas da Meta leva minutos para liberar: esperar 15–45 s e repetir só prende o usuário
       // (e gasta mais cota). Falha na hora; a próxima sincronização continua de onde parou.
       if (err.kind === "transient" && attempt < 4) {
