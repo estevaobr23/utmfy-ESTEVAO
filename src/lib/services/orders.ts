@@ -10,6 +10,14 @@ import { logEvent } from "./logs";
 // demo passam por aqui → mesma normalização, mesma máquina de estados, mesma
 // atribuição.
 
+/** O Purchase do pedido principal ainda vai sair (pedido existe e nenhum envio dele já foi feito)? */
+async function parentPurchasePending(db: Db, workspaceId: string, provider: string, parentExternalId: string): Promise<boolean> {
+  const { data: parent } = await db.from("orders").select("id").eq("workspace_id", workspaceId).eq("provider", provider).eq("external_order_id", parentExternalId).maybeSingle();
+  if (!parent) return false;
+  const { data: sent } = await db.from("conversion_dispatches").select("id").eq("order_id", parent.id).eq("status", "sent").limit(1);
+  return !sent?.length;
+}
+
 export type IngestResult = {
   orderId: string;
   inserted: boolean;
@@ -254,7 +262,18 @@ export async function ingestOrder(
 
   // Pedido de teste (ex.: comprador fictício da Wiapy) nunca entra na fila da Meta.
   if (source !== "test" && r.status === "paid" && (r.inserted || r.previous_status !== "paid")) {
-    await enqueuePurchaseDispatches(db, workspaceId, r.order_id, offerId, o.external_order_id, o.provider);
+    // 1 venda = 1 Purchase (06/12/2026): order bump não vira compra própria na Meta; o valor dele entra no
+    // Purchase do pedido principal (somado em capi-dispatch na hora do envio). Exceção: se o principal não
+    // existe aqui ou já foi enviado (bump chegou atrasado), o bump vai sozinho para não perder o valor.
+    if (o.offer_type === "orderbump" && o.parent_order && (await parentPurchasePending(db, workspaceId, o.provider, o.parent_order))) {
+      await logEvent(db, {
+        workspaceId, level: "info", code: "CAPI_BUMP_MERGED", provider: o.provider,
+        message: "Order bump somado ao Purchase do pedido principal (sem Purchase próprio)",
+        context: { order_id: o.external_order_id, parent_order: o.parent_order },
+      });
+    } else {
+      await enqueuePurchaseDispatches(db, workspaceId, r.order_id, offerId, o.external_order_id, o.provider);
+    }
   }
 
   if (!r.applied && r.reason && r.reason !== "same_status") {

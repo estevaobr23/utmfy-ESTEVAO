@@ -76,10 +76,28 @@ export async function processDispatches(db: Db, opts: { limit?: number; trigger:
       sourceUrl = s?.landing_url ?? null;
       net = s ?? null;
     }
+    // 1 venda = 1 Purchase: soma os order bumps pagos deste pedido (eles não geram Purchase próprio; ver orders.ts).
+    let bumpsTotal = 0;
+    if (order.gross_amount != null) {
+      const { data: bumps } = await db
+        .from("orders")
+        .select("id, gross_amount")
+        .eq("workspace_id", d.workspace_id)
+        .eq("provider", order.provider)
+        .eq("parent_order", order.external_order_id)
+        .eq("offer_type", "orderbump")
+        .eq("status", "paid")
+        .neq("source", "test");
+      // bump que saiu sozinho (chegou antes/depois do principal) já levou o próprio valor: não soma de novo
+      const ids = (bumps ?? []).map((b) => b.id);
+      const { data: own } = ids.length ? await db.from("conversion_dispatches").select("order_id").in("order_id", ids) : { data: [] as { order_id: string }[] };
+      const alone = new Set((own ?? []).map((x) => x.order_id));
+      bumpsTotal = (bumps ?? []).filter((b) => !alone.has(b.id)).reduce((s, b) => s + (b.gross_amount != null ? Number(b.gross_amount) : 0), 0);
+    }
     const built = buildPurchaseEvent({
       provider: order.provider,
       external_order_id: order.external_order_id,
-      gross_amount: order.gross_amount != null ? Number(order.gross_amount) : null,
+      gross_amount: order.gross_amount != null ? Math.round((Number(order.gross_amount) + bumpsTotal) * 100) / 100 : null,
       currency: order.currency,
       paid_at: order.paid_at,
       customer_email_sha256: order.customer_email_sha256,
